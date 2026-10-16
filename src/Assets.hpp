@@ -47,6 +47,7 @@ public:
     };
 
     struct Material {
+        bool doubleSided{false};
         TextureHandle baseColorTexture{invalidHandle};
         TextureHandle normalTexture{invalidHandle}; // Reserved for future shading.
         TextureHandle metallicRoughnessTexture{invalidHandle};
@@ -77,9 +78,15 @@ public:
     const DefaultSceneAssets& defaultSceneAssets() const { return defaultSceneAssets_; }
     // Append-only handle APIs. Load textures before descriptor creation.
     MeshHandle loadMesh(const std::filesystem::path& path);
+    MeshHandle addMesh(std::span<const Vertex> vertices, std::span<const uint32_t> indices);
     MeshHandle createPlane();
     TextureHandle loadTexture(const std::filesystem::path& path);
     MaterialHandle addMaterial(const Material& material);
+    TextureHandle addTexture(
+        std::span<const std::uint8_t> rgbaPixels,
+        std::uint32_t width,
+        std::uint32_t height);
+
     Material& material(MaterialHandle index);
     std::span<const Material> materials() const { return materials_; }
     const Mesh& mesh(MeshHandle index) const;

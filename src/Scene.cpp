@@ -3,6 +3,7 @@
 #include "Assets.hpp"
 #include <limits>
 #include <cmath>
+#include <utility>
 
 Scene::Scene(const Assets& assets)
 {
@@ -15,8 +16,20 @@ Scene::Scene(const Assets& assets)
         {.position = {0, 1.5f, 0}, .scale = {8, 1, 8}}, false});
 }
 
+Scene::Scene(std::vector<RenderObject> objects)
+    : renderObjects_(std::move(objects)), selectedObject_(0)
+{
+    for (std::size_t i = 0; i < renderObjects_.size(); ++i) {
+        if (renderObjects_[i].selectable) {
+            selectedObject_ = static_cast<std::uint32_t>(i);
+            break;
+        }
+    }
+}
+
 void Scene::rotateSelected(const glm::vec2& deltaRadians)
 {
+    if (selectedObject_ >= renderObjects_.size() || !renderObjects_[selectedObject_].selectable) return;
     renderObjects_[selectedObject_].transform.rotation.x += deltaRadians.x;
     renderObjects_[selectedObject_].transform.rotation.y += deltaRadians.y;
 }
@@ -80,9 +93,7 @@ std::optional<uint32_t> Scene::pickObject(const glm::vec3& rayOrigin, const glm:
         const auto& object = renderObjects_[i];
         if (!object.selectable || object.transform.scale.x == 0.0f ||
             object.transform.scale.y == 0.0f || object.transform.scale.z == 0.0f) continue;
-        const glm::mat4 model = glm::translate(glm::mat4(1.0f), object.transform.position) *
-            glm::mat4_cast(glm::quat(object.transform.rotation)) *
-            glm::scale(glm::mat4(1.0f), object.transform.scale);
+        const glm::mat4 model = object.transform.matrix();
         const glm::mat4 inverseModel = glm::inverse(model);
         const glm::vec3 localOrigin(inverseModel * glm::vec4(rayOrigin, 1.0f));
         // Do not normalize: preserve the world ray parameter across different scales.
@@ -175,6 +186,7 @@ std::vector<GPUMaterial> Scene::gpuMaterials(const Assets& assets) const
         const auto& material = assets.material(i);
         GPUMaterial gpuMaterial;
 
+        gpuMaterial.doubleSided = material.doubleSided;
         gpuMaterial.baseColor = material.baseColorFactor;
         gpuMaterial.specularShininess = glm::vec4(
             material.specularColor * material.specularStrength,

@@ -62,9 +62,12 @@ float shadowVisibility(float4 lightClipPosition, float normalDotLight) {
 }
 
 [shader("fragment")]
-float4 main(VSOutput input, uniform FrameData *frameData) {
+float4 main(VSOutput input, uniform FrameData *frameData, bool frontFace : SV_IsFrontFace) {
+    GPUObject object = frameData->objectBuffer[input.InstanceIndex];
+    GPUMaterial material = frameData->materialBuffer[object.materialIndex];
     // Phong lighting
     float3 N = normalize(input.Normal);
+    if (material.doubleSided != 0 && !frontFace) N = -N;
     if (frameData->debugMode == 1) {
         // View-space normals: map [-1, 1] into RGB [0, 1].
         return float4(N * 0.5 + 0.5, 1.0);
@@ -78,8 +81,6 @@ float4 main(VSOutput input, uniform FrameData *frameData) {
         // Outside the light frustum is also black, matching shadowVisibility().
         return float4(visibility, visibility, visibility, 1.0);
     }
-    GPUObject object = frameData->objectBuffer[input.InstanceIndex];
-    GPUMaterial material = frameData->materialBuffer[object.materialIndex];
     float4 specularData = material.specularShininess;
     float3 specular = diffuse > 0.0
         ? specularData.rgb * pow(max(dot(R, V), 0.0), specularData.w)

@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20 FATAL_ERROR)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake")
 include(FetchContent)
 set(NAME vkGarbage)
@@ -23,6 +26,18 @@ include_directories(external/ktx/include)
 include_directories(external/ktx/other_include)
 
 find_package (Vulkan REQUIRED)
+
+# Compile TinyGLTF once; application files only include tiny_gltf.h.
+set(TINYGLTF_BUILD_LOADER_EXAMPLE OFF CACHE BOOL "" FORCE)
+set(TINYGLTF_BUILD_GL_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(TINYGLTF_BUILD_VALIDATOR_EXAMPLE OFF CACHE BOOL "" FORCE)
+set(TINYGLTF_BUILD_BUILDER_EXAMPLE OFF CACHE BOOL "" FORCE)
+set(TINYGLTF_HEADER_ONLY OFF CACHE BOOL "" FORCE)
+set(TINYGLTF_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(tinygltf
+    URL https://codeload.github.com/syoyo/tinygltf/tar.gz/refs/tags/v2.9.6
+    URL_HASH SHA256=93e4dc0d2db81dcb8624379796244088e77c26252c73f2e50e4ff6e665af2f11)
+FetchContent_MakeAvailable(tinygltf)
 
 if (NOT WIN32)
     FetchContent_Declare(GLM
@@ -97,7 +112,7 @@ target_sources(${NAME} PRIVATE
     src/VulkanContext.cpp src/VulkanContext.hpp
     src/Assets.cpp src/Assets.hpp src/ShadowMap.cpp
     src/ShadowMap.hpp src/BoundingBox.hpp 
-    src/BoundingBox.cpp
+    src/BoundingBox.cpp src/GltfLoader.hpp src/GltfLoader.cpp
 )
 target_compile_definitions(${NAME} PRIVATE VK_NO_PROTOTYPES)
 target_include_directories(${NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -106,7 +121,7 @@ if (WIN32)
 endif()
 set_target_properties(${NAME} PROPERTIES DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(${NAME} PRIVATE cxx_std_20)
-target_link_libraries(${NAME} PRIVATE imgui SDL3::SDL3 ktx ${Slang_LIBRARY})
+target_link_libraries(${NAME} PRIVATE imgui SDL3::SDL3 ktx tinygltf ${Slang_LIBRARY})
 if (NOT WIN32)
     target_link_libraries(${NAME} PRIVATE glm::glm-header-only)
 endif()

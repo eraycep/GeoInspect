@@ -23,7 +23,8 @@ struct alignas(16) GPUMaterial {
     // RGB: specular color * strength; W: positive shininess.
     glm::vec4 specularShininess{0.75f, 0.75f, 0.75f, 16.0f};
     std::int32_t textureIndex{-1}; // -1 means no texture.
-    std::uint32_t padding[3]{};
+    std::uint32_t doubleSided{0};
+    std::uint32_t padding[2]{};
 };
 
 struct alignas(16) FrameData {

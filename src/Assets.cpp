@@ -150,33 +150,60 @@ MeshData loadMeshData(const std::filesystem::path& path)
 
 MeshHandle Assets::loadMesh(const std::filesystem::path& path)
 {
-    if (meshes_.size() >= invalidHandle) throw std::overflow_error("Asset handle capacity exhausted");
-    meshes_.reserve(meshes_.size() + 1);
-    Mesh mesh;
     // Finish all parsing and validation before allocating GPU resources.
     auto data = loadMeshData(path);
-    const auto meshIndexCount = static_cast<std::uint32_t>(data.indices.size());
+    return addMesh(data.vertices, data.indices);
+}
 
-    const VkDeviceSize vertexBytes = sizeof(Vertex) * data.vertices.size();
-    const VkDeviceSize indexBytes = sizeof(std::uint32_t) * data.indices.size();
-    VkBufferCreateInfo bufferInfo{
+MeshHandle Assets::addMesh(std::span<const Vertex> vertices, std::span<const uint32_t> indices)
+{
+    Mesh mesh;
+
+    if (vertices.empty()) {
+        throw std::runtime_error("Cannot create a mesh without vertices");
+    }
+
+    if (indices.empty() || indices.size() % 3 != 0 || indices.size() > UINT32_MAX)
+        throw std::runtime_error("Invalid triangle index count");
+    for (auto index : indices)
+        if (index >= vertices.size()) throw std::runtime_error("Mesh index exceeds vertex count");
+    for (const auto& vertex : vertices)
+        for (int c = 0; c < 3; ++c)
+            if (!std::isfinite(vertex.position[c])) throw std::runtime_error("Non-finite vertex position");
+
+    if (meshes_.size() >= invalidHandle) throw std::overflow_error("Asset handle capacity exhausted");
+    meshes_.reserve(meshes_.size() + 1);
+
+    glm::vec3 minPosition = vertices.front().position;
+    glm::vec3 maxPosition = vertices.front().position;
+
+    const auto meshIndexCount = static_cast<uint32_t>(indices.size());
+
+    for (const auto& vertex : vertices) {
+        minPosition = glm::min(minPosition, vertex.position);
+        maxPosition = glm::max(maxPosition, vertex.position);
+    }
+
+    const VkDeviceSize vertexBytes = sizeof(Vertex) * vertices.size();
+    const VkDeviceSize indexBytes = sizeof(uint32_t) * indices.size();
+    VkBufferCreateInfo bufferCI{
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = vertexBytes + indexBytes,
         .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
     };
-    VmaAllocationCreateInfo allocationInfo{
+    VmaAllocationCreateInfo bufferAI{
         .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT,
         .usage = VMA_MEMORY_USAGE_AUTO,
     };
     VmaAllocationInfo mappedInfo{};
-    chk(vmaCreateBuffer(context_.allocator(), &bufferInfo, &allocationInfo,
-                        &mesh.buffer, &mesh.allocation, &mappedInfo));
-    std::memcpy(mappedInfo.pMappedData, data.vertices.data(), static_cast<std::size_t>(vertexBytes));
-    std::memcpy(static_cast<char*>(mappedInfo.pMappedData) + vertexBytes,
-                data.indices.data(), static_cast<std::size_t>(indexBytes));
+    chk(vmaCreateBuffer(context_.allocator(), &bufferCI, &bufferAI, &mesh.buffer, &mesh.allocation, &mappedInfo));
+    std::memcpy(mappedInfo.pMappedData, vertices.data(), static_cast<size_t>(vertexBytes));
+    std::memcpy(static_cast<char*>(mappedInfo.pMappedData) + vertexBytes, indices.data(), static_cast<size_t>(indexBytes));
     chk(vmaFlushAllocation(context_.allocator(), mesh.allocation, 0, VK_WHOLE_SIZE));
     mesh.indexOffset = vertexBytes;
-    mesh.range = {0, meshIndexCount, data.boundingBox};
+
+    BoundingBox boundingBox{.min = minPosition, .max = maxPosition};
+    mesh.range = {0, meshIndexCount, boundingBox};
     mesh.indexType = VK_INDEX_TYPE_UINT32;
     meshes_.push_back(mesh);
     return static_cast<MeshHandle>(meshes_.size() - 1);
@@ -362,6 +389,137 @@ TextureHandle Assets::loadTexture(const std::filesystem::path& path)
         .anisotropyEnable = VK_TRUE,
         .maxAnisotropy = std::min(8.0f, context_.deviceProperties().properties.limits.maxSamplerAnisotropy),
         .maxLod = static_cast<float>(source->numLevels - 1),
+    };
+    chk(vkCreateSampler(context_.device(), &samplerCI, nullptr, &texture.sampler));
+    textures_.push_back(texture);
+    TextureHandle texture_index = (textures_.size() - 1);
+    return texture_index;
+}
+
+TextureHandle Assets::addTexture(std::span<const std::uint8_t> rgbaPixels, std::uint32_t width, std::uint32_t height)
+{
+    const auto maxDimension =
+        context_.deviceProperties().properties.limits.maxImageDimension2D;
+
+    if (width == 0 || height == 0 ||
+        width > maxDimension || height > maxDimension) {
+        throw std::runtime_error("Invalid texture dimensions");
+    }
+
+    const auto maxSize = std::numeric_limits<std::size_t>::max();
+    if (std::size_t(width) > maxSize / 4 / height) {
+        throw std::overflow_error("Texture byte count overflow");
+    }
+
+    const std::size_t byteCount = std::size_t(width) * height * 4;
+    if (rgbaPixels.size() != byteCount) {
+        throw std::runtime_error("Texture pixel count does not match dimensions");
+    }
+
+    if (textures_.size() >= invalidHandle)
+        throw std::overflow_error("Asset handle capacity exhausted");
+
+    textures_.reserve(textures_.size() + 1);
+
+    Texture texture{};
+
+    VkFormatProperties properties{};
+    vkGetPhysicalDeviceFormatProperties(context_.physicalDevice(), VK_FORMAT_R8G8B8A8_SRGB, &properties);
+    constexpr VkFormatFeatureFlags required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                              VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                                              VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    chk((properties.optimalTilingFeatures & required) == required);
+    VkImageCreateInfo texImgCI{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                               .imageType = VK_IMAGE_TYPE_2D,
+                               .format = VK_FORMAT_R8G8B8A8_SRGB,
+                               .extent = {.width = width, .height = height, .depth = 1},
+                               .mipLevels = 1,
+                               .arrayLayers = 1,
+                               .samples = VK_SAMPLE_COUNT_1_BIT,
+                               .tiling = VK_IMAGE_TILING_OPTIMAL,
+                               .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                        VK_IMAGE_USAGE_SAMPLED_BIT,
+                               .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+    VmaAllocationCreateInfo texImageAllocCI{.usage = VMA_MEMORY_USAGE_AUTO};
+    chk(vmaCreateImage(context_.allocator(), &texImgCI, &texImageAllocCI, &texture.image, &texture.allocation,
+                       nullptr));
+    VkImageViewCreateInfo texImgViewCI{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                                       .image = texture.image,
+                                       .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                                       .format = texImgCI.format,
+                                       .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                                            .levelCount = 1,
+                                                            .layerCount = 1}};
+    chk(vkCreateImageView(context_.device(), &texImgViewCI, nullptr, &texture.view));
+
+    VkBuffer imgSrcBuffer{};
+    VmaAllocation imgSrcAllocation{};
+    VkBufferCreateInfo imgSrcBufferCI{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                      .size = static_cast<VkDeviceSize>(rgbaPixels.size()),
+                                      .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT};
+    VmaAllocationCreateInfo imgSrcAllocCI{.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                                                   VMA_ALLOCATION_CREATE_MAPPED_BIT,
+                                          .usage = VMA_MEMORY_USAGE_AUTO};
+    VmaAllocationInfo imgSrcAllocInfo{};
+    chk(vmaCreateBuffer(context_.allocator(), &imgSrcBufferCI, &imgSrcAllocCI, &imgSrcBuffer, &imgSrcAllocation,
+                        &imgSrcAllocInfo));
+    memcpy(imgSrcAllocInfo.pMappedData, rgbaPixels.data(), rgbaPixels.size());
+    chk(vmaFlushAllocation(context_.allocator(), imgSrcAllocation, 0, VK_WHOLE_SIZE));
+    VkCommandBuffer cbOneTime = beginUpload();
+    VkImageMemoryBarrier2 barrierTexImage{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                                          .srcStageMask = VK_PIPELINE_STAGE_2_NONE,
+                                          .srcAccessMask = VK_ACCESS_2_NONE,
+                                          .dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                          .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                          .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                                          .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                          .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                          .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                          .image = texture.image,
+                                          .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                                               .levelCount = 1,
+                                                               .layerCount = 1}};
+    VkDependencyInfo barrierTexInfo{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                                    .imageMemoryBarrierCount = 1,
+                                    .pImageMemoryBarriers = &barrierTexImage};
+    vkCmdPipelineBarrier2(cbOneTime, &barrierTexInfo);
+
+    VkBufferImageCopy copyRegion{
+        .bufferOffset = 0,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource{.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .layerCount = 1},
+        .imageExtent{.width = width, .height = height, .depth = 1},
+    };
+    vkCmdCopyBufferToImage(cbOneTime, imgSrcBuffer, texture.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
+
+    VkImageMemoryBarrier2 barrierTexRead{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                                         .srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                         .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                         .dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                         .dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                         .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                         .newLayout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
+                                         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                         .image = texture.image,
+                                         .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                                              .levelCount = 1,
+                                                              .layerCount = 1}};
+    barrierTexInfo.pImageMemoryBarriers = &barrierTexRead;
+    vkCmdPipelineBarrier2(cbOneTime, &barrierTexInfo);
+
+    submitUploadAndWait(cbOneTime);
+    vmaDestroyBuffer(context_.allocator(), imgSrcBuffer, imgSrcAllocation);
+
+    VkSamplerCreateInfo samplerCI{
+        .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+        .magFilter = VK_FILTER_LINEAR,
+        .minFilter = VK_FILTER_LINEAR,
+        .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+        .anisotropyEnable = VK_TRUE,
+        .maxAnisotropy = std::min(8.0f, context_.deviceProperties().properties.limits.maxSamplerAnisotropy),
+        .maxLod = 0,
     };
     chk(vkCreateSampler(context_.device(), &samplerCI, nullptr, &texture.sampler));
     textures_.push_back(texture);

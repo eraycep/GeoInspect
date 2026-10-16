@@ -1,5 +1,6 @@
 #include "Application.hpp"
 #include "Assets.hpp"
+#include "GltfLoader.hpp"
 #include "Renderer.hpp"
 #include "Scene.hpp"
 #include "VulkanContext.hpp"
@@ -32,7 +33,17 @@ void Application::initialize()
     shadowMap_ = std::make_unique<ShadowMap>(*context_);
     assets_ = std::make_unique<Assets>(*context_);
     assets_->load();
-    scene_ = std::make_unique<Scene>(*assets_);
+    auto objects = GltfLoader{}.load("assets/roundedCube.glb", *assets_);
+    if (objects.empty()) throw std::runtime_error("Rounded cube scene contains no objects");
+    for (auto& object : objects) {
+        object.transform.scale = glm::vec3(0.1f);
+        object.transform.position.y = 1.49f;
+    }
+    // Keep the existing floor as a shadow receiver.
+    const auto& defaults = assets_->defaultSceneAssets();
+    objects.push_back({defaults.plane, defaults.floorMaterial,
+        {.position = {0, 1.5f, 0}, .scale = {8, 1, 8}}, false});
+    scene_ = std::make_unique<Scene>(std::move(objects));
     renderer_ = std::make_unique<Renderer>(*context_, *window_, *assets_, *shadowMap_);
     lastFrameTime_ = SDL_GetTicksNS();
     running_ = true;

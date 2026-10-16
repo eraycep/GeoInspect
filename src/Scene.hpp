@@ -25,6 +25,7 @@ public:
     enum class DebugMode : std::uint32_t { Lit = 0, Normals = 1, ShadowVisibility = 2, ShadowDepth = 3 };
 
     explicit Scene(const Assets& assets);
+    explicit Scene(std::vector<RenderObject> objects);
     std::span<const RenderObject> renderObjects() const { return renderObjects_; }
     RenderObject& renderObject(std::size_t index) { return renderObjects_.at(index); }
     DebugMode debugMode() const { return debugMode_; }

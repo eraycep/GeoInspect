@@ -12,7 +12,8 @@ public struct GPUMaterial {
     public float4 baseColor;
     public float4 specularShininess;
     public int32_t textureIndex;
-    public uint32_t padding[3];
+    public uint32_t doubleSided;
+    public uint32_t padding[2];
 };
 
 public struct FrameData {
