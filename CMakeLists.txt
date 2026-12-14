@@ -7,7 +7,7 @@ if(POLICY CMP0135)
 endif()
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake")
 include(FetchContent)
-set(NAME vkGarbage)
+set(NAME GeoInspect)
 project(${NAME})
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -100,28 +100,47 @@ if(MSVC)
 endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/")
 
-add_executable(${NAME} main.cpp assets/shader.slang)
-target_sources(${NAME} PRIVATE
-    src/Common.hpp src/GPUData.hpp
-    src/EditorUi.cpp src/EditorUi.hpp
-    src/Shader.cpp src/Shader.hpp
-    src/Application.cpp src/Application.hpp
-    src/Window.cpp src/Window.hpp
-    src/Renderer.cpp src/Renderer.hpp
-    src/Scene.cpp src/Scene.hpp src/SceneObject.hpp
-    src/VulkanContext.cpp src/VulkanContext.hpp
-    src/Assets.cpp src/Assets.hpp src/ShadowMap.cpp
-    src/ShadowMap.hpp src/BoundingBox.hpp 
-    src/BoundingBox.cpp src/GltfLoader.hpp src/GltfLoader.cpp
-)
-target_compile_definitions(${NAME} PRIVATE VK_NO_PROTOTYPES)
-target_include_directories(${NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+# Geometry and camera code can be tested without creating a Vulkan device or window.
+add_library(geoinspect_core STATIC
+    src/geometry/mesh/BoundingBox.cpp
+    src/application/camera/OrbitCamera.cpp
+    src/importers/stl/StlLoader.cpp)
+target_include_directories(geoinspect_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_features(geoinspect_core PUBLIC cxx_std_20)
+target_compile_definitions(geoinspect_core PUBLIC GLM_FORCE_RADIANS GLM_FORCE_DEPTH_ZERO_TO_ONE)
+if (NOT WIN32)
+    target_link_libraries(geoinspect_core PUBLIC glm::glm-header-only)
+endif()
+
+add_library(geoinspect_renderer STATIC
+    src/renderer/Renderer.cpp
+    src/renderer/SceneData.cpp
+    src/renderer/Assets.cpp
+    src/renderer/vulkan/Shader.cpp
+    src/renderer/vulkan/VulkanContext.cpp
+    src/renderer/pipelines/ShadowMap.cpp)
+target_link_libraries(geoinspect_renderer PUBLIC geoinspect_core SDL3::SDL3 PRIVATE imgui ktx ${Slang_LIBRARY})
+target_compile_definitions(geoinspect_renderer PUBLIC VK_NO_PROTOTYPES PRIVATE
+    GEOINSPECT_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src/renderer/shaders")
+
+add_executable(${NAME}
+    main.cpp
+    src/application/Application.cpp
+    src/application/Window.cpp
+    src/application/Scene.cpp
+    src/ui/EditorUi.cpp
+    src/importers/gltf/GltfLoader.cpp)
+target_compile_definitions(${NAME} PRIVATE GEOINSPECT_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+target_link_libraries(${NAME} PRIVATE geoinspect_renderer imgui tinygltf)
 if (WIN32)
-    target_compile_definitions(${NAME} PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(geoinspect_renderer PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 set_target_properties(${NAME} PROPERTIES DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_features(${NAME} PRIVATE cxx_std_20)
-target_link_libraries(${NAME} PRIVATE imgui SDL3::SDL3 ktx tinygltf ${Slang_LIBRARY})
-if (NOT WIN32)
-    target_link_libraries(${NAME} PRIVATE glm::glm-header-only)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(geoinspect_core_tests tests/CoreTests.cpp)
+    target_link_libraries(geoinspect_core_tests PRIVATE geoinspect_core)
+    add_test(NAME geometry_and_camera COMMAND geoinspect_core_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/models/tetrahedron.stl")
 endif()

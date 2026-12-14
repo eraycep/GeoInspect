@@ -1,6 +1,6 @@
-#include "Assets.hpp"
-#include "Common.hpp"
-#include "VulkanContext.hpp"
+#include "renderer/Assets.hpp"
+#include "renderer/vulkan/Common.hpp"
+#include "renderer/vulkan/VulkanContext.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -30,30 +30,7 @@ Assets::~Assets()
     cleanup();
 }
 
-void Assets::load(const std::filesystem::path &directory)
-{
-    chk(shader_ == nullptr);
-    shader_ = std::make_unique<Shader>(context_.device(), directory / "shader.slang");
-    defaultSceneAssets_.suzanne = loadMesh(directory / "suzanne.obj");
-    defaultSceneAssets_.plane = createPlane();
-    for (std::size_t i = 0; i < defaultSceneAssets_.monkeyMaterials.size(); ++i) {
-        const auto textureHandle = loadTexture(directory / ("suzanne" + std::to_string(i) + ".ktx"));
-        Material material{};
-        material.baseColorTexture = textureHandle;
-        defaultSceneAssets_.monkeyMaterials[i] = addMaterial(material);
-    }
-    Material floor{};
-    floor.baseColorFactor = glm::vec4(0.65f, 0.65f, 0.65f, 1.0f);
-    defaultSceneAssets_.floorMaterial = addMaterial(floor);
-}
-
 namespace {
-struct MeshData {
-    std::vector<Assets::Vertex> vertices;
-    std::vector<std::uint32_t> indices;
-    struct BoundingBox boundingBox;
-};
-
 MeshData loadMeshData(const std::filesystem::path& path)
 {
     const auto filename = path.string();
@@ -585,7 +562,6 @@ void Assets::cleanup()
     for (const auto& mesh : meshes_) {
         vmaDestroyBuffer(context_.allocator(), mesh.buffer, mesh.allocation);
     }
-    shader_.reset();
     vkDestroyCommandPool(context_.device(), uploadCommandPool_, nullptr);
 }
 
@@ -607,11 +583,6 @@ const Assets::Texture& Assets::texture(TextureHandle index) const
 std::span<const Assets::Texture> Assets::textures() const
 {
     return textures_;
-}
-
-VkShaderModule Assets::shaderModule() const
-{
-    return shader_ ? shader_->module() : VK_NULL_HANDLE;
 }
 
 Assets::Material& Assets::material(MaterialHandle index)

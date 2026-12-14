@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <filesystem>
 
 union SDL_Event;
 class Window;
@@ -16,9 +17,8 @@ class Application {
 public:
     static constexpr int windowWidth = 1280;
     static constexpr int windowHeight = 720;
-    static constexpr float movementSpeed_ = 10.0f;
 
-    explicit Application(std::uint32_t deviceIndex = 0);
+    explicit Application(std::uint32_t deviceIndex = 0, std::filesystem::path modelPath = {});
     ~Application();
     Application(const Application&) = delete;
     Application& operator=(const Application&) = delete;
@@ -28,13 +28,15 @@ public:
 private:
     void initialize();
     void processEvents();
-    void updateMovement(float deltaSeconds);
+    void frameModel();
     void handleEvent(const SDL_Event& event);
     void shutdown();
 
     std::uint32_t deviceIndex_{0};
     bool running_{false};
-    std::uint64_t lastFrameTime_{0};
+    std::filesystem::path modelPath_;
+    enum class Drag { None, Orbit, Pan, Object };
+    Drag drag_{Drag::None};
 
     // Reverse destruction order keeps dependencies alive through cleanup.
     // shutdown() must wait for the device before releasing GPU resources.

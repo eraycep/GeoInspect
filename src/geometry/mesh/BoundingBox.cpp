@@ -1,4 +1,4 @@
-#include "BoundingBox.hpp"
+#include "geometry/mesh/BoundingBox.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Assets.hpp"
+#include "renderer/Assets.hpp"
 
 #include <vulkan/vulkan.h>
 #include <vma/vk_mem_alloc.h>
@@ -11,7 +11,7 @@
 
 class VulkanContext;
 
-class ShadowMap 
+class ShadowMap
 {
 public:
     explicit ShadowMap(VulkanContext& vulkanContext);

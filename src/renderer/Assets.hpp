@@ -3,9 +3,9 @@
 #include <vulkan/vulkan.h>
 #include <vma/vk_mem_alloc.h>
 #include <glm/glm.hpp>
-#include "Shader.hpp"
-#include "SceneObject.hpp"
-#include "BoundingBox.hpp"
+#include "geometry/mesh/MeshData.hpp"
+#include "application/SceneObject.hpp"
+#include "geometry/mesh/BoundingBox.hpp"
 
 #include <memory>
 #include <array>
@@ -16,14 +16,10 @@
 
 class VulkanContext;
 
-// Owns meshes, materials, textures, the shader module, and upload commands.
+// Owns GPU meshes, materials, textures, and upload commands.
 class Assets {
 public:
-    struct Vertex {
-        glm::vec3 position{};
-        glm::vec3 normal{};
-        glm::vec2 uv{};
-    };
+    using Vertex = MeshVertex;
 
     struct DrawRange {
         std::uint32_t firstIndex{0};
@@ -60,22 +56,11 @@ public:
         float shininess{16.0f};
     };
 
-    // Startup handles: values are returned by loaders, not assumed vector indices.
-    struct DefaultSceneAssets {
-        MeshHandle suzanne{invalidHandle};
-        MeshHandle plane{invalidHandle};
-        std::array<MaterialHandle, 3> monkeyMaterials{};
-        MaterialHandle floorMaterial{invalidHandle};
-    };
-
     explicit Assets(VulkanContext& context);
     ~Assets();
     Assets(const Assets&) = delete;
     Assets& operator=(const Assets&) = delete;
 
-    // Load once before Renderer construction; resources stay alive during rendering.
-    void load(const std::filesystem::path& directory = "assets");
-    const DefaultSceneAssets& defaultSceneAssets() const { return defaultSceneAssets_; }
     // Append-only handle APIs. Load textures before descriptor creation.
     MeshHandle loadMesh(const std::filesystem::path& path);
     MeshHandle addMesh(std::span<const Vertex> vertices, std::span<const uint32_t> indices);
@@ -93,7 +78,6 @@ public:
     const Material& material(MaterialHandle index) const;
     const Texture& texture(TextureHandle index) const;
     std::span<const Texture> textures() const;
-    VkShaderModule shaderModule() const;
 
 private:
     VkCommandBuffer beginUpload();
@@ -101,12 +85,10 @@ private:
     void cleanup();
 
     VulkanContext& context_; // Non-owning; context outlives Assets.
-    DefaultSceneAssets defaultSceneAssets_{};
 
     std::vector<Mesh> meshes_;
     std::vector<Material> materials_;
     std::vector<Texture> textures_;
 
-    std::unique_ptr<Shader> shader_;
     VkCommandPool uploadCommandPool_{VK_NULL_HANDLE};
 };

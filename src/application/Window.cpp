@@ -1,5 +1,5 @@
-#include "Window.hpp"
-#include "Common.hpp"
+#include "application/Window.hpp"
+#include "renderer/vulkan/Common.hpp"
 
 Window::Window(const char* title, int width, int height)
 {

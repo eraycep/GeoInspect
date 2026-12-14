@@ -1,8 +1,8 @@
 #define VOLK_IMPLEMENTATION
 #define VMA_IMPLEMENTATION
-#include "VulkanContext.hpp"
-#include "Common.hpp"
-#include "Window.hpp"
+#include "renderer/vulkan/VulkanContext.hpp"
+#include "renderer/vulkan/Common.hpp"
+#include "application/Window.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -90,7 +90,7 @@ void VulkanContext::createInstance(const Window& window)
 
     VkApplicationInfo appInfo{
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-        .pApplicationName = "vkGarbage",
+        .pApplicationName = "GeoInspect",
         .apiVersion = VK_API_VERSION_1_3,
     };
 
@@ -186,7 +186,7 @@ void VulkanContext::createDevice()
 	VkPhysicalDeviceVulkan12Features enabledVk12Features{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .descriptorIndexing = true, .shaderSampledImageArrayNonUniformIndexing = true, .descriptorBindingVariableDescriptorCount = true, .runtimeDescriptorArray = true, .bufferDeviceAddress = true };
 	VkPhysicalDeviceVulkan13Features enabledVk13Features{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = &enabledVk12Features, .synchronization2 = true, .dynamicRendering = true };
 	VkPhysicalDeviceFeatures enabledVk10Features{ .samplerAnisotropy = VK_TRUE };
-    
+
     VkDeviceCreateInfo deviceCI{
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .pNext = &enabledVk13Features,
@@ -255,8 +255,8 @@ bool VulkanContext::isDeviceSuitable(VkPhysicalDevice const &physicalDevice)
     vulkan13Features.pNext = nullptr;
     vkGetPhysicalDeviceFeatures2(physicalDevice, &physicalDeviceFeatures);
 
-    bool supportsRequiredFeatures = physicalDeviceFeatures.features.samplerAnisotropy && vulkan12Features.descriptorIndexing && 
-                         vulkan13Features.synchronization2 && vulkan12Features.bufferDeviceAddress && 
+    bool supportsRequiredFeatures = physicalDeviceFeatures.features.samplerAnisotropy && vulkan12Features.descriptorIndexing &&
+                         vulkan13Features.synchronization2 && vulkan12Features.bufferDeviceAddress &&
                          vulkan13Features.dynamicRendering && vulkan12Features.runtimeDescriptorArray &&
                          vulkan12Features.shaderSampledImageArrayNonUniformIndexing && vulkan12Features.descriptorBindingVariableDescriptorCount;
 

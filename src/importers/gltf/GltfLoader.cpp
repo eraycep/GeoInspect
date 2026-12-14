@@ -1,7 +1,9 @@
-#include "GltfLoader.hpp"
+#include "importers/gltf/GltfLoader.hpp"
 
 #include <tiny_gltf.h>
 #include <bit>
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -189,7 +191,10 @@ std::vector<RenderObject> GltfLoader::load(const std::filesystem::path& path, As
     tinygltf::TinyGLTF loader;
     tinygltf::Model model;
     std::string error, warning;
-    const bool loaded = path.extension() == ".glb"
+    std::string extension = path.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    const bool loaded = extension == ".glb"
         ? loader.LoadBinaryFromFile(&model, &error, &warning, path.string())
         : loader.LoadASCIIFromFile(&model, &error, &warning, path.string());
     if (!warning.empty()) std::cerr << "glTF warning: " << warning << '\n';

@@ -1,12 +1,13 @@
-#include "Renderer.hpp"
-#include "Window.hpp"
-#include "VulkanContext.hpp"
-#include "Common.hpp"
-#include "Scene.hpp"
-#include "Assets.hpp"
-#include "ShadowMap.hpp"
-#include "EditorUi.hpp"
-#include "Shader.hpp"
+#include "renderer/Renderer.hpp"
+#include "application/Window.hpp"
+#include "renderer/vulkan/VulkanContext.hpp"
+#include "renderer/vulkan/Common.hpp"
+#include "application/Scene.hpp"
+#include "renderer/SceneData.hpp"
+#include "renderer/Assets.hpp"
+#include "renderer/pipelines/ShadowMap.hpp"
+#include "ui/EditorUi.hpp"
+#include "renderer/vulkan/Shader.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -281,13 +282,14 @@ void Renderer::createShadowMapDescriptors()
 
 void Renderer::createPipeline()
 {
+    const Shader shader(context_.device(), std::filesystem::path(GEOINSPECT_SHADER_DIR) / "shader.slang");
     std::array<VkDescriptorSetLayout, 2> descriptorSetLayouts{textureSetLayout_, shadowSetLayout_};
     VkPushConstantRange pushConstantRange{ .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, .size = sizeof(VkDeviceAddress) };
     VkPipelineLayoutCreateInfo pipelineLayoutCI{ .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = static_cast<uint32_t>(descriptorSetLayouts.size()), .pSetLayouts = descriptorSetLayouts.data(), .pushConstantRangeCount = 1, .pPushConstantRanges = &pushConstantRange };
     chk(vkCreatePipelineLayout(context_.device(), &pipelineLayoutCI, nullptr, &pipelineLayout_));
     std::vector<VkPipelineShaderStageCreateInfo> shaderStages{
-        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = assets_.shaderModule(), .pName = "main" },
-        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = assets_.shaderModule(), .pName = "main" },
+        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = shader.module(), .pName = "main" },
+        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = shader.module(), .pName = "main" },
     };
 
     VkVertexInputBindingDescription vertexBinding{ .binding = 0, .stride = sizeof(Assets::Vertex), .inputRate = VK_VERTEX_INPUT_RATE_VERTEX };
@@ -332,7 +334,7 @@ void Renderer::createPipeline()
     chk(vkCreateGraphicsPipelines(context_.device(), VK_NULL_HANDLE, 1, &pipelineCI, nullptr, &pipeline_));
 
     // Share attachment formats/layout, but draw a depth preview without mesh input or depth tests.
-    const Shader preview(context_.device(), "assets/shadowDepth.slang");
+    const Shader preview(context_.device(), std::filesystem::path(GEOINSPECT_SHADER_DIR) / "shadowDepth.slang");
     for (auto& stage : shaderStages) stage.module = preview.module();
     vertexInputState.vertexBindingDescriptionCount = 0;
     vertexInputState.pVertexBindingDescriptions = nullptr;
@@ -364,7 +366,7 @@ void Renderer::recordCommands(const Scene& scene)
     chk(vkResetCommandBuffer(cb, 0));
     VkCommandBufferBeginInfo cbBI{ .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     chk(vkBeginCommandBuffer(cb, &cbBI));
-    
+
     // render shadow map
     shadowMap_.Render(cb, frames_[frameIndex_].frameDataAddress, assets_, scene.renderObjects());
 
@@ -510,10 +512,10 @@ void Renderer::submitAndPresent()
 void Renderer::updateShaderData(const Scene& scene)
 {
     chk(extent_.width > 0 && extent_.height > 0);
-    FrameData frameData = scene.frameData(static_cast<float>(extent_.width) / extent_.height);
+    FrameData frameData = makeFrameData(scene, static_cast<float>(extent_.width) / extent_.height);
 
-    const auto objects = scene.gpuObjects(frameData.view);
-    const auto materials = scene.gpuMaterials(assets_);
+    const auto objects = makeGPUObjects(scene, frameData.view);
+    const auto materials = makeGPUMaterials(assets_);
 
     auto& frame = frames_[frameIndex_];
 

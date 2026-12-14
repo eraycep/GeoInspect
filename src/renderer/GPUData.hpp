@@ -7,7 +7,7 @@
 #include <limits>
 #include <type_traits>
 
-// GPU transfer records. Mirror field order AND padding in assets/common.slang.
+// GPU transfer records. Mirror field order AND padding in renderer/shaders/common.slang.
 // Matrices use the existing column-major Slang compilation setting.
 struct alignas(16) GPUObject {
     glm::mat4 model{1.0f};

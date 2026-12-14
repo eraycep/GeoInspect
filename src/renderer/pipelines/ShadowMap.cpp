@@ -1,8 +1,8 @@
-#include "ShadowMap.hpp"
-#include "VulkanContext.hpp"
-#include "Common.hpp"
-#include "Shader.hpp"
-#include "Scene.hpp"
+#include "renderer/pipelines/ShadowMap.hpp"
+#include "renderer/vulkan/VulkanContext.hpp"
+#include "renderer/vulkan/Common.hpp"
+#include "renderer/vulkan/Shader.hpp"
+#include "application/Scene.hpp"
 #include <stdexcept>
 
 ShadowMap::ShadowMap(VulkanContext& vulkanContext) : context_(vulkanContext)
@@ -135,7 +135,7 @@ void ShadowMap::createDepthTexture()
 
 void ShadowMap::createPipeline()
 {
-    const Shader shader(context_.device(), "assets/shadowMap.slang");
+    const Shader shader(context_.device(), std::filesystem::path(GEOINSPECT_SHADER_DIR) / "shadowMap.slang");
     VkPushConstantRange pushConstantRange{ .stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .offset = 0, .size = sizeof(VkDeviceAddress)};
     VkPipelineLayoutCreateInfo pipelineLayoutCI{ .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .pushConstantRangeCount = 1, .pPushConstantRanges = &pushConstantRange };
     chk(vkCreatePipelineLayout(context_.device(), &pipelineLayoutCI, nullptr, &pipelineLayout_));
@@ -173,7 +173,7 @@ void ShadowMap::createPipeline()
     VkPipelineColorBlendStateCreateInfo colorBlendState{ .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .logicOpEnable = VK_FALSE, .attachmentCount = 0, .pAttachments = nullptr };
     VkPipelineRenderingCreateInfo renderingCI{ .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 0, .pColorAttachmentFormats = nullptr, .depthAttachmentFormat = depthFormat_, .stencilAttachmentFormat = VK_FORMAT_UNDEFINED };
     VkPipelineShaderStageCreateInfo shaderStageCI{ .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = shader.module(), .pName = "main" };
-    
+
     VkGraphicsPipelineCreateInfo pipelineCI{
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
         .pNext = &renderingCI,
@@ -208,6 +208,6 @@ VkDescriptorImageInfo ShadowMap::descriptorInfo() const
         .imageView = depthImageView_,
         .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
     };
-    
+
     return descriptorInfo;
 }

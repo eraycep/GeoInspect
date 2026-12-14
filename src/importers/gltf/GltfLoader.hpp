@@ -3,8 +3,8 @@
 #include <filesystem>
 #include <vector>
 
-#include "Assets.hpp"
-#include "SceneObject.hpp"
+#include "renderer/Assets.hpp"
+#include "application/SceneObject.hpp"
 
 class GltfLoader {
 public:

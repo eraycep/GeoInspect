@@ -1,8 +1,8 @@
-#include "EditorUi.hpp"
-#include "VulkanContext.hpp"
-#include "Window.hpp"
-#include "Scene.hpp"
-#include "Common.hpp"
+#include "ui/EditorUi.hpp"
+#include "renderer/vulkan/VulkanContext.hpp"
+#include "application/Window.hpp"
+#include "application/Scene.hpp"
+#include "renderer/vulkan/Common.hpp"
 #include <imgui.h>
 #include <backends/imgui_impl_sdl3.h>
 #include <backends/imgui_impl_vulkan.h>
@@ -77,9 +77,9 @@ void EditorUi::build(Scene& scene)
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     ImGui::SetNextWindowSize(ImVec2(330, 220), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Scene editor")) {
+    if (ImGui::Begin("Geometry inspector")) {
         ImGui::Text("Selected object: %u", scene.selectedObject());
-        ImGui::TextWrapped("WASD: camera movement. Left drag outside this panel: rotate selected object. Left/Right arrows: selection.");
+        ImGui::TextWrapped("Right drag: orbit. Middle drag: pan. Wheel: zoom. F: frame model. Left click: select. Ctrl + left drag: rotate object. Left/Right arrows: selection.");
         ImGui::Separator();
         int debugMode = static_cast<int>(scene.debugMode());
         const char* debugModes[] = {"Lit", "Normals (view space)", "Shadow visibility", "Shadow depth"};
@@ -101,7 +101,8 @@ void EditorUi::build(Scene& scene)
         }
         ImGui::TextUnformatted("Light and transform controls go here.");
         ImGui::Checkbox("Show ImGui examples", &showDemo_);
-        ImGui::SliderFloat3("Light Position", (float*)&scene.light().position, -10.0f, 10.0f);
+        ImGui::DragFloat3("Light Position", &scene.light().position.x,
+            std::max(scene.camera().distance() * 0.001f, 0.0001f));
         // ImGui::SliderFloat3("Light Direction", (float*)&scene.light().direction, -3.0f, 3.0f);
         ImGui::ColorEdit3("Light Color", (float*)&scene.light().color);
         ImGui::SliderFloat("Light Intensity", (float*)&scene.light().intensity, 0.0f, 10.0f);
