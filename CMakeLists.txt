@@ -103,6 +103,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/")
 # Geometry and camera code can be tested without creating a Vulkan device or window.
 add_library(geoinspect_core STATIC
     src/geometry/mesh/BoundingBox.cpp
+    src/geometry/mesh/GeometryStore.cpp
     src/application/camera/OrbitCamera.cpp
     src/importers/stl/StlLoader.cpp)
 target_include_directories(geoinspect_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -142,5 +143,9 @@ if(BUILD_TESTING)
     add_executable(geoinspect_core_tests tests/CoreTests.cpp)
     target_link_libraries(geoinspect_core_tests PRIVATE geoinspect_core)
     add_test(NAME geometry_and_camera COMMAND geoinspect_core_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/models/tetrahedron.stl")
+    add_executable(geometry_store_tests tests/GeometryStoreTests.cpp)
+    target_link_libraries(geometry_store_tests PRIVATE geoinspect_core)
+    add_test(NAME geometry_store COMMAND geometry_store_tests
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/models/tetrahedron.stl")
 endif()

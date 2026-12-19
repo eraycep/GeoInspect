@@ -44,17 +44,19 @@ void Application::initialize()
         [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     std::vector<RenderObject> objects;
     if (extension == ".stl") {
-        const auto mesh = StlLoader::load(modelPath_);
+        const auto geometry = geometryStore_.add(StlLoader::load(modelPath_));
+        const auto& data = geometryStore_.mesh(geometry);
+        const auto meshHandle = assets_->addMesh(data.vertices, data.indices);
         Assets::Material material;
         material.doubleSided = true;
         material.baseColorFactor = glm::vec4(0.7f, 0.75f, 0.8f, 1);
-        const auto meshHandle = assets_->addMesh(mesh.vertices, mesh.indices);
         const auto materialHandle = assets_->addMaterial(material);
         RenderObject object{meshHandle, materialHandle, {}};
-        object.transform.rotationPivot = mesh.boundingBox.min * 0.5f + mesh.boundingBox.max * 0.5f;
+        object.geometry = geometry;
+        object.transform.rotationPivot = data.boundingBox.min * 0.5f + data.boundingBox.max * 0.5f;
         objects.push_back(object);
     } else if (extension == ".gltf" || extension == ".glb") {
-        objects = GltfLoader{}.load(modelPath_, *assets_);
+        objects = GltfLoader{}.load(modelPath_, geometryStore_, *assets_);
     } else {
         throw std::runtime_error("Unsupported model format: " + extension + ". Use .stl, .gltf, or .glb.");
     }

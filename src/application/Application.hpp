@@ -4,6 +4,8 @@
 #include <memory>
 #include <filesystem>
 
+#include "geometry/mesh/GeometryStore.hpp"
+
 union SDL_Event;
 class Window;
 class VulkanContext;
@@ -46,4 +48,5 @@ private:
     std::unique_ptr<Scene> scene_;
     std::unique_ptr<Renderer> renderer_;
     std::unique_ptr<ShadowMap> shadowMap_;
+    GeometryStore geometryStore_;
 };

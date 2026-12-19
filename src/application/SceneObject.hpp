@@ -1,5 +1,7 @@
 #pragma once
 
+#include "geometry/mesh/GeometryStore.hpp"
+
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <glm/gtc/matrix_transform.hpp>
@@ -33,4 +35,5 @@ struct RenderObject {
     MaterialHandle material{invalidHandle};
     Transform transform;
     bool selectable{true};
+    GeometryHandle geometry{invalidGeometry};
 };

@@ -187,7 +187,7 @@ glm::mat4 nodeMatrix(const tinygltf::Node& node) {
 }
 }
 
-std::vector<RenderObject> GltfLoader::load(const std::filesystem::path& path, Assets& assets) {
+std::vector<RenderObject> GltfLoader::load(const std::filesystem::path& path, GeometryStore& geometryStore, Assets& assets) {
     tinygltf::TinyGLTF loader;
     tinygltf::Model model;
     std::string error, warning;
@@ -256,15 +256,29 @@ std::vector<RenderObject> GltfLoader::load(const std::filesystem::path& path, As
     std::unordered_map<int, MaterialHandle> materialHandles;
     for (const auto& [index, material] : materials) materialHandles[index] = assets.addMaterial(material);
     std::unordered_map<int, std::vector<RenderObject>> meshes;
-    for (const auto& [index, primitives] : decoded) {
-        for (const auto& primitive : primitives)
-            meshes[index].push_back({assets.addMesh(primitive.vertices, primitive.indices), materialHandles.at(primitive.material), {}});
+    for (auto& [index, primitives] : decoded) {
+        for (auto& primitive : primitives) {
+            MeshData data;
+            data.vertices = std::move(primitive.vertices);
+            data.indices = std::move(primitive.indices);
+
+            const GeometryHandle geometry = geometryStore.add(std::move(data));
+            const auto& stored = geometryStore.mesh(geometry);
+            const MeshHandle gpuMesh = assets.addMesh(stored.vertices, stored.indices);
+
+            RenderObject object{};
+            object.geometry = geometry;
+            object.mesh = gpuMesh;
+            object.material = materialHandles.at(primitive.material);
+
+            meshes[index].push_back(object);
+        }
     }
     std::vector<RenderObject> objects;
     for (const auto& instance : instances) {
         for (auto object : meshes[instance.mesh]) {
             object.transform.importedMatrix = instance.matrix;
-            const auto& bounds = assets.mesh(object.mesh).range.boundingBox;
+            const auto& bounds = geometryStore.mesh(object.geometry).boundingBox;
             const glm::vec3 center = (bounds.min + bounds.max) * 0.5f;
             object.transform.rotationPivot = glm::vec3(instance.matrix * glm::vec4(center, 1.0f));
             objects.push_back(object);
