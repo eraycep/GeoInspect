@@ -11,7 +11,8 @@
 // Matrices use the existing column-major Slang compilation setting.
 struct alignas(16) GPUObject {
     glm::mat4 model{1.0f};
-    // Inverse transpose of view * model, preserving current view-space lighting.
+    // Inverse transpose of model: model-space normals to world space.
+    // View-independent so it only changes when the object moves; the shader applies the view rotation.
     glm::mat4 normalMatrix{1.0f};
     glm::vec4 color{1.0f}; // Per-instance tint, multiplied by material baseColor.
     std::uint32_t materialIndex{0};

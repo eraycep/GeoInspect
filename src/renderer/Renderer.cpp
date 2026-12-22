@@ -512,7 +512,7 @@ void Renderer::updateShaderData(const Scene& scene)
     const std::size_t objectCount = scene.renderObjects().size();
     const VkDeviceSize objectBytes = sizeof(GPUObject) * objectCount;
     reserveMappedBuffer(frame.objects, objectBytes, storageBufferUsage);
-    writeGPUObjects(scene, frameData.view, {static_cast<GPUObject*>(frame.objects.mapped), objectCount});
+    writeGPUObjects(scene, {static_cast<GPUObject*>(frame.objects.mapped), objectCount});
     chk(vmaFlushAllocation(context_.allocator(), frame.objects.allocation, 0, objectBytes));
 
     const std::size_t materialCount = assets_.materials().size();

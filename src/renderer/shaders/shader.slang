@@ -35,7 +35,8 @@ VSOutput main(VSInput input, uniform FrameData *frameData, uint instanceIndex : 
     float4 worldPosition = mul(object->model, float4(input.Pos, 1.0));
     float4 viewPosition = mul(frameData->view, worldPosition);
     output.Pos = mul(frameData->projection, viewPosition);
-    output.Normal = mul((float3x3)object->normalMatrix, input.Normal);
+    // view is rigid (lookAt), so its 3x3 is its own inverse transpose.
+    output.Normal = mul((float3x3)frameData->view, mul((float3x3)object->normalMatrix, input.Normal));
     output.UV = input.UV;
     output.Tint = object->color.rgb * (frameData->selected == instanceIndex ? 3.0f : 1.0f);
     output.MaterialIndex = object->materialIndex;
