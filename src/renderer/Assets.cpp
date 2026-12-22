@@ -31,6 +31,16 @@ Assets::~Assets()
 }
 
 namespace {
+// Reserve before creating GPU resources so the later push_back cannot throw and leak them.
+// reserve(size() + 1) would allocate exactly one more slot and copy the vector on every add.
+template<class T>
+void reserveOneMore(std::vector<T>& values)
+{
+    if (values.size() == values.capacity()) {
+        values.reserve(std::max<std::size_t>(8, values.capacity() * 2));
+    }
+}
+
 MeshData loadMeshData(const std::filesystem::path& path)
 {
     const auto filename = path.string();
@@ -149,7 +159,7 @@ MeshHandle Assets::addMesh(std::span<const Vertex> vertices, std::span<const uin
             if (!std::isfinite(vertex.position[c])) throw std::runtime_error("Non-finite vertex position");
 
     if (meshes_.size() >= invalidHandle) throw std::overflow_error("Asset handle capacity exhausted");
-    meshes_.reserve(meshes_.size() + 1);
+    reserveOneMore(meshes_);
 
     glm::vec3 minPosition = vertices.front().position;
     glm::vec3 maxPosition = vertices.front().position;
@@ -163,20 +173,54 @@ MeshHandle Assets::addMesh(std::span<const Vertex> vertices, std::span<const uin
 
     const VkDeviceSize vertexBytes = sizeof(Vertex) * vertices.size();
     const VkDeviceSize indexBytes = sizeof(uint32_t) * indices.size();
-    VkBufferCreateInfo bufferCI{
+
+    // Stage through host memory: a host-visible mesh buffer may live in system RAM on
+    // discrete GPUs, making every draw fetch vertices across PCIe.
+    VkBuffer stagingBuffer{VK_NULL_HANDLE};
+    VmaAllocation stagingAllocation{VK_NULL_HANDLE};
+    VkBufferCreateInfo stagingCI{
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = vertexBytes + indexBytes,
-        .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+        .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
     };
-    VmaAllocationCreateInfo bufferAI{
+    VmaAllocationCreateInfo stagingAI{
         .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT,
         .usage = VMA_MEMORY_USAGE_AUTO,
     };
     VmaAllocationInfo mappedInfo{};
-    chk(vmaCreateBuffer(context_.allocator(), &bufferCI, &bufferAI, &mesh.buffer, &mesh.allocation, &mappedInfo));
+    chk(vmaCreateBuffer(context_.allocator(), &stagingCI, &stagingAI, &stagingBuffer, &stagingAllocation, &mappedInfo));
     std::memcpy(mappedInfo.pMappedData, vertices.data(), static_cast<size_t>(vertexBytes));
     std::memcpy(static_cast<char*>(mappedInfo.pMappedData) + vertexBytes, indices.data(), static_cast<size_t>(indexBytes));
-    chk(vmaFlushAllocation(context_.allocator(), mesh.allocation, 0, VK_WHOLE_SIZE));
+    chk(vmaFlushAllocation(context_.allocator(), stagingAllocation, 0, VK_WHOLE_SIZE));
+
+    VkBufferCreateInfo bufferCI{
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = vertexBytes + indexBytes,
+        .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+    };
+    VmaAllocationCreateInfo bufferAI{.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+    chk(vmaCreateBuffer(context_.allocator(), &bufferCI, &bufferAI, &mesh.buffer, &mesh.allocation, nullptr));
+
+    VkCommandBuffer cbOneTime = beginUpload();
+    VkBufferCopy copyRegion{.size = vertexBytes + indexBytes};
+    vkCmdCopyBuffer(cbOneTime, stagingBuffer, mesh.buffer, 1, &copyRegion);
+    VkBufferMemoryBarrier2 barrierMeshRead{
+        .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
+        .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT,
+        .dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .buffer = mesh.buffer,
+        .size = VK_WHOLE_SIZE,
+    };
+    VkDependencyInfo barrierMeshInfo{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                                     .bufferMemoryBarrierCount = 1,
+                                     .pBufferMemoryBarriers = &barrierMeshRead};
+    vkCmdPipelineBarrier2(cbOneTime, &barrierMeshInfo);
+    submitUploadAndWait(cbOneTime);
+    vmaDestroyBuffer(context_.allocator(), stagingBuffer, stagingAllocation);
     mesh.indexOffset = vertexBytes;
 
     BoundingBox boundingBox{.min = minPosition, .max = maxPosition};
@@ -188,52 +232,21 @@ MeshHandle Assets::addMesh(std::span<const Vertex> vertices, std::span<const uin
 
 MeshHandle Assets::createPlane()
 {
-    if (meshes_.size() >= invalidHandle) throw std::overflow_error("Asset handle capacity exhausted");
-    meshes_.reserve(meshes_.size() + 1);
-    Mesh mesh;
-    MeshData data;
-
     // This scene uses +Y downward. The floor faces upward, toward -Y.
-    data.vertices.insert(data.vertices.end(), {
+    const std::array<Vertex, 4> vertices{{
         {{-1.0f, 0.0f, -1.0f}, {0, -1, 0}, {0, 0}},
         {{ 1.0f, 0.0f, -1.0f}, {0, -1, 0}, {1, 0}},
         {{ 1.0f, 0.0f,  1.0f}, {0, -1, 0}, {1, 1}},
-        {{-1.0f, 0.0f,  1.0f}, {0, -1, 0}, {0, 1}}
-    });
-    for (std::uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u}) {
-        data.indices.push_back(index);
-    }
-    const VkDeviceSize vertexBytes = sizeof(Vertex) * data.vertices.size();
-    const VkDeviceSize indexBytes = sizeof(std::uint32_t) * data.indices.size();
-    VkBufferCreateInfo bufferInfo{
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size = vertexBytes + indexBytes,
-        .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-    };
-    VmaAllocationCreateInfo allocationInfo{
-        .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT,
-        .usage = VMA_MEMORY_USAGE_AUTO,
-    };
-    VmaAllocationInfo mappedInfo{};
-    chk(vmaCreateBuffer(context_.allocator(), &bufferInfo, &allocationInfo,
-                        &mesh.buffer, &mesh.allocation, &mappedInfo));
-    std::memcpy(mappedInfo.pMappedData, data.vertices.data(), static_cast<std::size_t>(vertexBytes));
-    std::memcpy(static_cast<char*>(mappedInfo.pMappedData) + vertexBytes,
-                data.indices.data(), static_cast<std::size_t>(indexBytes));
-    chk(vmaFlushAllocation(context_.allocator(), mesh.allocation, 0, VK_WHOLE_SIZE));
-    mesh.indexOffset = vertexBytes;
-    mesh.range = {0, 6, {{-1, 0, -1}, {1, 0, 1}}};
-    mesh.indexType = VK_INDEX_TYPE_UINT32;
-    meshes_.push_back(mesh);
-
-    uint32_t mesh_index = static_cast<uint32_t>(meshes_.size() - 1);
-    return mesh_index;
+        {{-1.0f, 0.0f,  1.0f}, {0, -1, 0}, {0, 1}},
+    }};
+    constexpr std::array<std::uint32_t, 6> indices{0, 1, 2, 0, 2, 3};
+    return addMesh(vertices, indices);
 }
 
 TextureHandle Assets::loadTexture(const std::filesystem::path& path)
 {
     if (textures_.size() >= invalidHandle) throw std::overflow_error("Asset handle capacity exhausted");
-    textures_.reserve(textures_.size() + 1);
+    reserveOneMore(textures_);
     Texture texture{};
     ktxTexture *source{nullptr};
     const auto filename = path.string();
@@ -396,7 +409,7 @@ TextureHandle Assets::addTexture(std::span<const std::uint8_t> rgbaPixels, std::
     if (textures_.size() >= invalidHandle)
         throw std::overflow_error("Asset handle capacity exhausted");
 
-    textures_.reserve(textures_.size() + 1);
+    reserveOneMore(textures_);
 
     Texture texture{};
 
@@ -507,13 +520,13 @@ TextureHandle Assets::addTexture(std::span<const std::uint8_t> rgbaPixels, std::
 MaterialHandle Assets::addMaterial(const Material& material)
 {
     if (materials_.size() >= invalidHandle) throw std::overflow_error("Asset handle capacity exhausted");
-    materials_.reserve(materials_.size() + 1);
     for (TextureHandle handle : {material.baseColorTexture, material.normalTexture, material.metallicRoughnessTexture}) {
         if (handle != invalidHandle && handle >= textures_.size()) {
             throw std::out_of_range("Material references an invalid texture handle");
         }
     }
     materials_.push_back(material);
+    ++materialsVersion_;
     return static_cast<MaterialHandle>(materials_.size() - 1);
 }
 
@@ -587,5 +600,7 @@ std::span<const Assets::Texture> Assets::textures() const
 
 Assets::Material& Assets::material(MaterialHandle index)
 {
-    return materials_.at(index);
+    auto& result = materials_.at(index);
+    ++materialsVersion_;
+    return result;
 }

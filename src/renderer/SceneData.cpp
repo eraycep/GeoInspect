@@ -1,6 +1,7 @@
 #include "renderer/SceneData.hpp"
 #include "application/Scene.hpp"
 #include "renderer/Assets.hpp"
+#include "renderer/vulkan/Common.hpp"
 
 FrameData makeFrameData(const Scene& scene, float aspectRatio)
 {
@@ -38,31 +39,28 @@ FrameData makeFrameData(const Scene& scene, float aspectRatio)
     return data;
 }
 
-std::vector<GPUObject> makeGPUObjects(const Scene& scene, const glm::mat4& view)
+void writeGPUObjects(const Scene& scene, const glm::mat4& view, std::span<GPUObject> out)
 {
-    std::vector<GPUObject> gpuObjects;
-    gpuObjects.reserve(scene.renderObjects().size());
-    for (uint32_t i = 0; i < scene.renderObjects().size(); i++) {
-        const auto& object = scene.renderObjects()[i];
+    const auto objects = scene.renderObjects();
+    chk(out.size() >= objects.size());
+    for (std::size_t i = 0; i < objects.size(); i++) {
+        const auto& object = objects[i];
         GPUObject gpuObject;
 
         gpuObject.model = object.transform.matrix();
         gpuObject.normalMatrix = glm::transpose(glm::inverse(view * gpuObject.model));
         gpuObject.materialIndex = object.material;
         gpuObject.color = glm::vec4(1.0f);
-        gpuObjects.push_back(gpuObject);
+        out[i] = gpuObject;
     }
-
-    return gpuObjects;
 }
 
-std::vector<GPUMaterial> makeGPUMaterials(const Assets& assets)
+void writeGPUMaterials(const Assets& assets, std::span<GPUMaterial> out)
 {
-    std::vector<GPUMaterial> gpuMaterials;
-    gpuMaterials.reserve(assets.materials().size());
-
-    for (uint32_t i = 0; i < assets.materials().size(); i++) {
-        const auto& material = assets.material(i);
+    const auto materials = assets.materials();
+    chk(out.size() >= materials.size());
+    for (std::size_t i = 0; i < materials.size(); i++) {
+        const auto& material = materials[i];
         GPUMaterial gpuMaterial;
 
         gpuMaterial.doubleSided = material.doubleSided;
@@ -75,8 +73,6 @@ std::vector<GPUMaterial> makeGPUMaterials(const Assets& assets)
                     ? -1
                     : static_cast<int32_t>(material.baseColorTexture);
 
-        gpuMaterials.push_back(gpuMaterial);
+        out[i] = gpuMaterial;
     }
-
-    return gpuMaterials;
 }

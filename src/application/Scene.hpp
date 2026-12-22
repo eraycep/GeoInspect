@@ -28,7 +28,7 @@ public:
     DebugMode debugMode() const { return debugMode_; }
     void setDebugMode(DebugMode mode) { debugMode_ = mode; }
     SpotLight& light() { return lights_[0]; }
-    std::vector<SpotLight> lights() { return std::vector<SpotLight>(lights_.begin(), lights_.end()); }
+    std::span<const SpotLight> lights() const { return lights_; }
     void rotateSelected(const glm::vec2& deltaRadians);
     void selectNext();
     void selectPrevious();

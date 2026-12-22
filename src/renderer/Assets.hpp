@@ -72,8 +72,10 @@ public:
         std::uint32_t width,
         std::uint32_t height);
 
+    // Mutable access counts as a change: the renderer re-uploads materials when the version moves.
     Material& material(MaterialHandle index);
     std::span<const Material> materials() const { return materials_; }
+    std::uint64_t materialsVersion() const { return materialsVersion_; }
     const Mesh& mesh(MeshHandle index) const;
     const Material& material(MaterialHandle index) const;
     const Texture& texture(TextureHandle index) const;
@@ -89,6 +91,7 @@ private:
     std::vector<Mesh> meshes_;
     std::vector<Material> materials_;
     std::vector<Texture> textures_;
+    std::uint64_t materialsVersion_{0};
 
     VkCommandPool uploadCommandPool_{VK_NULL_HANDLE};
 };

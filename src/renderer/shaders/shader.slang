@@ -19,29 +19,30 @@ struct VSOutput {
     float4 Pos : SV_POSITION;
     float3 Normal;
     float2 UV;
-    float3 Factor;
+    // Per-object values are flat so the fragment stage never reads the object buffer.
+    nointerpolation float3 Tint; // Instance color times selection highlight.
+    nointerpolation uint32_t MaterialIndex;
     float3 LightVec;
     float4 LightClipPosition;
     float3 ViewVec;
-    nointerpolation uint32_t InstanceIndex;
 };
 
 [shader("vertex")]
 VSOutput main(VSInput input, uniform FrameData *frameData, uint instanceIndex : SV_VulkanInstanceID) {
     VSOutput output;
-    GPUObject object = frameData->objectBuffer[instanceIndex];
-    float4x4 modelMat = object.model;
-    output.Normal = mul((float3x3)object.normalMatrix, input.Normal);
+    // Load only the fields used here, not the whole GPUObject.
+    GPUObject* object = frameData->objectBuffer + instanceIndex;
+    float4 worldPosition = mul(object->model, float4(input.Pos, 1.0));
+    float4 viewPosition = mul(frameData->view, worldPosition);
+    output.Pos = mul(frameData->projection, viewPosition);
+    output.Normal = mul((float3x3)object->normalMatrix, input.Normal);
     output.UV = input.UV;
-    output.Pos = mul(frameData->projection, mul(frameData->view, mul(modelMat, float4(input.Pos.xyz, 1.0))));
-    output.Factor = (frameData->selected == instanceIndex ? 3.0f : 1.0f);
-    output.InstanceIndex = instanceIndex;
-    // Calculate view vectors required for lighting
-    float4 fragPos = mul(mul(frameData->view, modelMat), float4(input.Pos.xyz, 1.0));
-    output.LightVec = frameData->lightPos.xyz - fragPos.xyz;
-    float4 worldPosition = mul(object.model, float4(input.Pos, 1.0));
+    output.Tint = object->color.rgb * (frameData->selected == instanceIndex ? 3.0f : 1.0f);
+    output.MaterialIndex = object->materialIndex;
+    // Lighting uses view space.
+    output.LightVec = frameData->lightPos.xyz - viewPosition.xyz;
     output.LightClipPosition = mul(frameData->lightViewProjection, worldPosition);
-    output.ViewVec = -fragPos.xyz;
+    output.ViewVec = -viewPosition.xyz;
     return output;
 }
 
@@ -63,8 +64,7 @@ float shadowVisibility(float4 lightClipPosition, float normalDotLight) {
 
 [shader("fragment")]
 float4 main(VSOutput input, uniform FrameData *frameData, bool frontFace : SV_IsFrontFace) {
-    GPUObject object = frameData->objectBuffer[input.InstanceIndex];
-    GPUMaterial material = frameData->materialBuffer[object.materialIndex];
+    GPUMaterial material = frameData->materialBuffer[input.MaterialIndex];
     // Phong lighting
     float3 N = normalize(input.Normal);
     if (material.doubleSided != 0 && !frontFace) N = -N;
@@ -90,7 +90,7 @@ float4 main(VSOutput input, uniform FrameData *frameData, bool frontFace : SV_Is
     float cone = smoothstep(frameData->lightDirectionOuterCos.w,
                             frameData->lightCone.x, coneCos);
     float3 lightColor = frameData->lightColorIntensity.rgb * frameData->lightColorIntensity.w;
-    float3 color = object.color.rgb * material.baseColor.rgb * input.Factor;
+    float3 color = input.Tint * material.baseColor.rgb;
     int textureIndex = material.textureIndex;
     if (textureIndex >= 0) {
         color *= textures[NonUniformResourceIndex(textureIndex)].Sample(input.UV).rgb;

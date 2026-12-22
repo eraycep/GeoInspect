@@ -60,14 +60,17 @@ void ShadowMap::Render(VkCommandBuffer cb, VkDeviceAddress frameDataAddress, con
     VkRect2D scissor{ .extent{ .width = static_cast<uint32_t>(extent_.width), .height = static_cast<uint32_t>(extent_.height) } };
     vkCmdSetScissor(cb, 0, 1, &scissor);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
-    VkDeviceSize vOffset{ 0 };
+    const VkDeviceSize vOffset{ 0 };
     vkCmdPushConstants(cb, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(VkDeviceAddress), &frameDataAddress);
+    VkBuffer boundBuffer{VK_NULL_HANDLE};
     for (std::uint32_t i = 0; i < objects.size(); ++i) {
         const auto& mesh = assets.mesh(objects[i].mesh);
-        vkCmdBindVertexBuffers(cb, 0, 1, &mesh.buffer, &vOffset);
-        vkCmdBindIndexBuffer(cb, mesh.buffer, mesh.indexOffset, mesh.indexType);
-        const auto& range = mesh.range;
-        vkCmdDrawIndexed(cb, range.indexCount, 1, range.firstIndex, 0, i);
+        if (mesh.buffer != boundBuffer) {
+            vkCmdBindVertexBuffers(cb, 0, 1, &mesh.buffer, &vOffset);
+            vkCmdBindIndexBuffer(cb, mesh.buffer, mesh.indexOffset, mesh.indexType);
+            boundBuffer = mesh.buffer;
+        }
+        vkCmdDrawIndexed(cb, mesh.range.indexCount, 1, mesh.range.firstIndex, 0, i);
     }
     vkCmdEndRendering(cb);
 
@@ -140,19 +143,16 @@ void ShadowMap::createPipeline()
     VkPipelineLayoutCreateInfo pipelineLayoutCI{ .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .pushConstantRangeCount = 1, .pPushConstantRanges = &pushConstantRange };
     chk(vkCreatePipelineLayout(context_.device(), &pipelineLayoutCI, nullptr, &pipelineLayout_));
 
+    // Depth only needs positions; skip fetching normals and UVs from the interleaved vertex.
     VkVertexInputBindingDescription vertexBinding{ .binding = 0, .stride = sizeof(Assets::Vertex), .inputRate = VK_VERTEX_INPUT_RATE_VERTEX };
-	std::vector<VkVertexInputAttributeDescription> vertexAttributes{
-		{ .location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT },
-		{ .location = 1, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(Assets::Vertex, normal) },
-		{ .location = 2, .binding = 0, .format = VK_FORMAT_R32G32_SFLOAT, .offset = offsetof(Assets::Vertex, uv) },
-	};
+    VkVertexInputAttributeDescription positionAttribute{ .location = 0, .binding = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(Assets::Vertex, position) };
 
     VkPipelineVertexInputStateCreateInfo vertexInputState{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         .vertexBindingDescriptionCount = 1,
         .pVertexBindingDescriptions = &vertexBinding,
-        .vertexAttributeDescriptionCount = static_cast<uint32_t>(vertexAttributes.size()),
-        .pVertexAttributeDescriptions = vertexAttributes.data(),
+        .vertexAttributeDescriptionCount = 1,
+        .pVertexAttributeDescriptions = &positionAttribute,
     };
 
     const VkDynamicState states[]{

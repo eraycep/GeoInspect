@@ -2,8 +2,6 @@ import common;
 
 struct VSInput {
     float3 Pos;
-    float3 Normal;
-	float2 UV;
 };
 
 [shader("vertex")]

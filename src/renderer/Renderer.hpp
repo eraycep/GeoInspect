@@ -32,27 +32,31 @@ private:
     // Returns false while the window has zero extent.
     bool recreateSwapchain();
 
+    // Persistently mapped, host-written buffer read by shaders through its device address.
+    struct MappedBuffer {
+        VkBuffer buffer{VK_NULL_HANDLE};
+        VmaAllocation allocation{VK_NULL_HANDLE};
+        void* mapped{nullptr};
+        VkDeviceAddress address{0};
+        VkDeviceSize capacity{0}; // Bytes.
+    };
+
     struct FrameResources {
         VkCommandBuffer commandBuffer{VK_NULL_HANDLE};
         VkFence fence{VK_NULL_HANDLE};
         VkSemaphore imageAcquired{VK_NULL_HANDLE};
-        VkBuffer frameDataBuffer{VK_NULL_HANDLE};
-        VmaAllocation frameDataAllocation{VK_NULL_HANDLE};
-        VmaAllocationInfo frameDataAllocationInfo{};
-        VkDeviceAddress frameDataAddress{0};
-
-        VkBuffer objectBuffer{VK_NULL_HANDLE};
-        VmaAllocation objectDataAllocation{VK_NULL_HANDLE};
-        VmaAllocationInfo objectDataAllocationInfo{};
-        VkDeviceAddress objectDataAddress{0};
-        size_t objectCapacity;
-
-        VkBuffer materialBuffer{VK_NULL_HANDLE};
-        VmaAllocation materialDataAllocation{VK_NULL_HANDLE};
-        VmaAllocationInfo materialDataAllocationInfo{};
-        VkDeviceAddress materialDataAddress{0};
-        size_t materialCapacity;
+        MappedBuffer frameData;
+        MappedBuffer objects;
+        MappedBuffer materials;
+        // Assets::materialsVersion() last written to `materials`; materials rarely change.
+        std::uint64_t materialsVersion{UINT64_MAX};
     };
+
+    MappedBuffer createMappedBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage) const;
+    void destroyMappedBuffer(MappedBuffer& buffer) const;
+    // Grows geometrically; returns true when the buffer was replaced and its contents lost.
+    // Only call for the current frame, after its fence has been waited on.
+    bool reserveMappedBuffer(MappedBuffer& buffer, VkDeviceSize bytes, VkBufferUsageFlags usage) const;
 
     bool createSwapchain();
     void createDepthResources();

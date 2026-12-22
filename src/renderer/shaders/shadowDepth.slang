@@ -8,7 +8,7 @@ struct PreviewVertex {
 };
 
 [shader("vertex")]
-PreviewVertex main(uint vertexIndex : SV_VertexID) {
+PreviewVertex main(uint vertexIndex : SV_VulkanVertexID) {
     PreviewVertex output;
     // One oversized triangle covers the viewport without vertex buffers.
     float2 uv = float2((vertexIndex << 1) & 2, vertexIndex & 2);

@@ -11,6 +11,11 @@
 #include <algorithm>
 #include <cstring>
 
+namespace {
+constexpr VkBufferUsageFlags storageBufferUsage =
+    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+}
+
 Renderer::Renderer(VulkanContext& context, const Window& window, const Assets& assets, ShadowMap& shadowMap) : context_(context), window_(window), assets_(assets), shadowMap_(shadowMap)
 {
     const bool ready = createSwapchain();
@@ -194,27 +199,10 @@ void Renderer::createDepthResources()
 
 void Renderer::createFrameResources()
 {
-    for (auto i = 0; i < maxFramesInFlight; i++) {
-        frames_[i].objectCapacity = 16;
-        frames_[i].materialCapacity = 16;
-
-        VkBufferCreateInfo uBufferCI{ .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(FrameData), .usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT };
-        VmaAllocationCreateInfo uBufferAllocCreateInfo{ .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |  VMA_ALLOCATION_CREATE_MAPPED_BIT, .usage = VMA_MEMORY_USAGE_AUTO };
-        chk(vmaCreateBuffer(context_.allocator(), &uBufferCI, &uBufferAllocCreateInfo, &frames_[i].frameDataBuffer, &frames_[i].frameDataAllocation, &frames_[i].frameDataAllocationInfo));
-        VkBufferDeviceAddressInfo uBufferBdaInfo{ .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = frames_[i].frameDataBuffer };
-        frames_[i].frameDataAddress = vkGetBufferDeviceAddress(context_.device(), &uBufferBdaInfo);
-
-        VkBufferCreateInfo oBufferCI{ .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(GPUObject) * frames_[i].objectCapacity, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT };
-        VmaAllocationCreateInfo oBufferAllocCreateInfo{ .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |  VMA_ALLOCATION_CREATE_MAPPED_BIT, .usage = VMA_MEMORY_USAGE_AUTO };
-        chk(vmaCreateBuffer(context_.allocator(), &oBufferCI, &oBufferAllocCreateInfo, &frames_[i].objectBuffer, &frames_[i].objectDataAllocation, &frames_[i].objectDataAllocationInfo));
-        VkBufferDeviceAddressInfo oBufferBdaInfo{ .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = frames_[i].objectBuffer };
-        frames_[i].objectDataAddress = vkGetBufferDeviceAddress(context_.device(), &oBufferBdaInfo);
-
-        VkBufferCreateInfo mBufferCI{ .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(GPUMaterial) * frames_[i].materialCapacity, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT };
-        VmaAllocationCreateInfo mBufferAllocCreateInfo{ .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |  VMA_ALLOCATION_CREATE_MAPPED_BIT, .usage = VMA_MEMORY_USAGE_AUTO };
-        chk(vmaCreateBuffer(context_.allocator(), &mBufferCI, &mBufferAllocCreateInfo, &frames_[i].materialBuffer, &frames_[i].materialDataAllocation, &frames_[i].materialDataAllocationInfo));
-        VkBufferDeviceAddressInfo mBufferBdaInfo{ .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = frames_[i].materialBuffer };
-        frames_[i].materialDataAddress = vkGetBufferDeviceAddress(context_.device(), &mBufferBdaInfo);
+    for (auto& frame : frames_) {
+        frame.frameData = createMappedBuffer(sizeof(FrameData), VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT);
+        frame.objects = createMappedBuffer(sizeof(GPUObject) * 16, storageBufferUsage);
+        frame.materials = createMappedBuffer(sizeof(GPUMaterial) * 16, storageBufferUsage);
     }
 
     VkSemaphoreCreateInfo semCI{ .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
@@ -368,7 +356,7 @@ void Renderer::recordCommands(const Scene& scene)
     chk(vkBeginCommandBuffer(cb, &cbBI));
 
     // render shadow map
-    shadowMap_.Render(cb, frames_[frameIndex_].frameDataAddress, assets_, scene.renderObjects());
+    shadowMap_.Render(cb, frames_[frameIndex_].frameData.address, assets_, scene.renderObjects());
 
     std::array<VkImageMemoryBarrier2, 2> outputBarriers{
         VkImageMemoryBarrier2{
@@ -442,18 +430,23 @@ void Renderer::recordCommands(const Scene& scene)
                       depthPreview ? shadowDepthPipeline_ : pipeline_);
     std::array<VkDescriptorSet, 2> descriptorSets{textureSet_, shadowSet_};
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, static_cast<uint32_t>(descriptorSets.size()), descriptorSets.data(), 0, nullptr);
-    vkCmdPushConstants(cb, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(VkDeviceAddress), &frames_[frameIndex_].frameDataAddress);
+    vkCmdPushConstants(cb, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(VkDeviceAddress), &frames_[frameIndex_].frameData.address);
     if (depthPreview) {
         vkCmdDraw(cb, 3, 1, 0, 0);
-    } else for (std::uint32_t i = 0; i < scene.renderObjects().size(); ++i) {
-        const auto& object = scene.renderObjects()[i];
-        const auto& mesh = assets_.mesh(object.mesh);
-        const auto& range = assets_.mesh(object.mesh).range;
-        VkDeviceSize offset{0};
-
-        vkCmdBindVertexBuffers(cb, 0, 1, &mesh.buffer, &offset);
-        vkCmdBindIndexBuffer(cb, mesh.buffer, mesh.indexOffset, mesh.indexType);
-        vkCmdDrawIndexed(cb, range.indexCount, 1, range.firstIndex, 0, i);
+    } else {
+        const auto objects = scene.renderObjects();
+        VkBuffer boundBuffer{VK_NULL_HANDLE};
+        for (std::uint32_t i = 0; i < objects.size(); ++i) {
+            const auto& mesh = assets_.mesh(objects[i].mesh);
+            // Instances of one glTF mesh share a buffer; skip redundant rebinds.
+            if (mesh.buffer != boundBuffer) {
+                const VkDeviceSize offset{0};
+                vkCmdBindVertexBuffers(cb, 0, 1, &mesh.buffer, &offset);
+                vkCmdBindIndexBuffer(cb, mesh.buffer, mesh.indexOffset, mesh.indexType);
+                boundBuffer = mesh.buffer;
+            }
+            vkCmdDrawIndexed(cb, mesh.range.indexCount, 1, mesh.range.firstIndex, 0, i);
+        }
     }
     ui_->record(cb);
     vkCmdEndRendering(cb);
@@ -513,73 +506,62 @@ void Renderer::updateShaderData(const Scene& scene)
 {
     chk(extent_.width > 0 && extent_.height > 0);
     FrameData frameData = makeFrameData(scene, static_cast<float>(extent_.width) / extent_.height);
-
-    const auto objects = makeGPUObjects(scene, frameData.view);
-    const auto materials = makeGPUMaterials(assets_);
-
     auto& frame = frames_[frameIndex_];
 
-    if (objects.size() > frames_[frameIndex_].objectCapacity) {
-        VkBuffer objectBuffer{VK_NULL_HANDLE};
-        VmaAllocation objectDataAllocation{VK_NULL_HANDLE};
-        VmaAllocationInfo objectDataAllocationInfo{};
-        VkDeviceAddress objectDataAddress{0};
+    // Write straight into the mapped buffers: no per-frame staging vectors.
+    const std::size_t objectCount = scene.renderObjects().size();
+    const VkDeviceSize objectBytes = sizeof(GPUObject) * objectCount;
+    reserveMappedBuffer(frame.objects, objectBytes, storageBufferUsage);
+    writeGPUObjects(scene, frameData.view, {static_cast<GPUObject*>(frame.objects.mapped), objectCount});
+    chk(vmaFlushAllocation(context_.allocator(), frame.objects.allocation, 0, objectBytes));
 
-        const size_t newCapacity = std::max(objects.size(), frames_[frameIndex_].objectCapacity * 2);
-
-        VkBufferCreateInfo oBufferCI{ .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(GPUObject) * newCapacity, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT };
-        VmaAllocationCreateInfo oBufferAllocCreateInfo{ .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |  VMA_ALLOCATION_CREATE_MAPPED_BIT, .usage = VMA_MEMORY_USAGE_AUTO };
-        chk(vmaCreateBuffer(context_.allocator(), &oBufferCI, &oBufferAllocCreateInfo, &objectBuffer, &objectDataAllocation, &objectDataAllocationInfo));
-        VkBufferDeviceAddressInfo oBufferBdaInfo{ .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = objectBuffer };
-        objectDataAddress = vkGetBufferDeviceAddress(context_.device(), &oBufferBdaInfo);
-
-        vmaDestroyBuffer(context_.allocator(), frame.objectBuffer, frame.objectDataAllocation);
-        frame.objectCapacity = newCapacity;
-        frame.objectBuffer = objectBuffer;
-        frame.objectDataAllocation = objectDataAllocation;
-        frame.objectDataAllocationInfo = objectDataAllocationInfo;
-        frame.objectDataAddress = objectDataAddress;
+    const std::size_t materialCount = assets_.materials().size();
+    const VkDeviceSize materialBytes = sizeof(GPUMaterial) * materialCount;
+    if (reserveMappedBuffer(frame.materials, materialBytes, storageBufferUsage)) {
+        frame.materialsVersion = UINT64_MAX;
+    }
+    if (frame.materialsVersion != assets_.materialsVersion()) {
+        writeGPUMaterials(assets_, {static_cast<GPUMaterial*>(frame.materials.mapped), materialCount});
+        chk(vmaFlushAllocation(context_.allocator(), frame.materials.allocation, 0, materialBytes));
+        frame.materialsVersion = assets_.materialsVersion();
     }
 
-    if (materials.size() > frames_[frameIndex_].materialCapacity) {
-        VkBuffer materialBuffer{VK_NULL_HANDLE};
-        VmaAllocation materialDataAllocation{VK_NULL_HANDLE};
-        VmaAllocationInfo materialDataAllocationInfo{};
-        VkDeviceAddress materialDataAddress{0};
+    frameData.objectBuffer = frame.objects.address;
+    frameData.materialBuffer = frame.materials.address;
+    frameData.objectCount = static_cast<uint32_t>(objectCount);
+    frameData.materialCount = static_cast<uint32_t>(materialCount);
 
-        const size_t newCapacity = std::max(materials.size(), frames_[frameIndex_].materialCapacity * 2);
+    std::memcpy(frame.frameData.mapped, &frameData, sizeof(frameData));
+    chk(vmaFlushAllocation(context_.allocator(), frame.frameData.allocation, 0, sizeof(frameData)));
+}
 
-        VkBufferCreateInfo mBufferCI{ .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(GPUMaterial) * newCapacity, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT };
-        VmaAllocationCreateInfo mBufferAllocCreateInfo{ .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |  VMA_ALLOCATION_CREATE_MAPPED_BIT, .usage = VMA_MEMORY_USAGE_AUTO };
-        chk(vmaCreateBuffer(context_.allocator(), &mBufferCI, &mBufferAllocCreateInfo, &materialBuffer, &materialDataAllocation, &materialDataAllocationInfo));
-        VkBufferDeviceAddressInfo mBufferBdaInfo{ .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = materialBuffer };
-        materialDataAddress = vkGetBufferDeviceAddress(context_.device(), &mBufferBdaInfo);
+Renderer::MappedBuffer Renderer::createMappedBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage) const
+{
+    MappedBuffer result;
+    VkBufferCreateInfo bufferCI{ .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = bytes, .usage = usage };
+    VmaAllocationCreateInfo allocCI{ .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT, .usage = VMA_MEMORY_USAGE_AUTO };
+    VmaAllocationInfo allocInfo{};
+    chk(vmaCreateBuffer(context_.allocator(), &bufferCI, &allocCI, &result.buffer, &result.allocation, &allocInfo));
+    result.mapped = allocInfo.pMappedData;
+    result.capacity = bytes;
+    VkBufferDeviceAddressInfo bdaInfo{ .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = result.buffer };
+    result.address = vkGetBufferDeviceAddress(context_.device(), &bdaInfo);
+    return result;
+}
 
-        vmaDestroyBuffer(context_.allocator(), frame.materialBuffer, frame.materialDataAllocation);
-        frame.materialCapacity = newCapacity;
-        frame.materialBuffer = materialBuffer;
-        frame.materialDataAllocation = materialDataAllocation;
-        frame.materialDataAllocationInfo = materialDataAllocationInfo;
-        frame.materialDataAddress = materialDataAddress;
-    }
+void Renderer::destroyMappedBuffer(MappedBuffer& buffer) const
+{
+    vmaDestroyBuffer(context_.allocator(), buffer.buffer, buffer.allocation);
+    buffer = {};
+}
 
-    memcpy(frame.objectDataAllocationInfo.pMappedData,
-       objects.data(), objects.size() * sizeof(GPUObject));
-    memcpy(frame.materialDataAllocationInfo.pMappedData,
-       materials.data(), materials.size() * sizeof(GPUMaterial));
-
-    chk(vmaFlushAllocation(context_.allocator(),
-                       frame.objectDataAllocation, 0, VK_WHOLE_SIZE));
-    chk(vmaFlushAllocation(context_.allocator(),
-                       frame.materialDataAllocation, 0, VK_WHOLE_SIZE));
-
-    frameData.objectBuffer = frame.objectDataAddress;
-    frameData.materialBuffer = frame.materialDataAddress;
-    frameData.objectCount = static_cast<uint32_t>(objects.size());
-    frameData.materialCount = static_cast<uint32_t>(materials.size());
-
-    memcpy(frames_[frameIndex_].frameDataAllocationInfo.pMappedData, &frameData, sizeof(frameData));
-    chk(vmaFlushAllocation(context_.allocator(), frames_[frameIndex_].frameDataAllocation, 0, VK_WHOLE_SIZE));
+bool Renderer::reserveMappedBuffer(MappedBuffer& buffer, VkDeviceSize bytes, VkBufferUsageFlags usage) const
+{
+    if (bytes <= buffer.capacity) return false;
+    MappedBuffer grown = createMappedBuffer(std::max(bytes, buffer.capacity * 2), usage);
+    destroyMappedBuffer(buffer);
+    buffer = grown;
+    return true;
 }
 
 void Renderer::requestResize()
@@ -651,12 +633,12 @@ void Renderer::cleanup()
     vkDestroyDescriptorPool(context_.device(), descriptorPool_, nullptr);
     vkDestroyDescriptorSetLayout(context_.device(), textureSetLayout_, nullptr);
     vkDestroyDescriptorSetLayout(context_.device(), shadowSetLayout_, nullptr);
-    for (const auto& frame : frames_) {
+    for (auto& frame : frames_) {
         vkDestroyFence(context_.device(), frame.fence, nullptr);
         vkDestroySemaphore(context_.device(), frame.imageAcquired, nullptr);
-        vmaDestroyBuffer(context_.allocator(), frame.frameDataBuffer, frame.frameDataAllocation);
-        vmaDestroyBuffer(context_.allocator(), frame.objectBuffer, frame.objectDataAllocation);
-        vmaDestroyBuffer(context_.allocator(), frame.materialBuffer, frame.materialDataAllocation);
+        destroyMappedBuffer(frame.frameData);
+        destroyMappedBuffer(frame.objects);
+        destroyMappedBuffer(frame.materials);
     }
     vkDestroyCommandPool(context_.device(), commandPool_, nullptr);
     destroySwapchainResources();
