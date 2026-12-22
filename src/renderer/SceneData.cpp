@@ -41,15 +41,16 @@ FrameData makeFrameData(const Scene& scene, float aspectRatio)
 
 void writeGPUObjects(const Scene& scene, std::span<GPUObject> out)
 {
-    const auto objects = scene.renderObjects();
-    chk(out.size() >= objects.size());
-    for (std::size_t i = 0; i < objects.size(); i++) {
-        const auto& object = objects[i];
+    const auto objectCount = scene.objectCount();
+    const auto materials = scene.materials();
+    chk(out.size() >= objectCount);
+    for (std::size_t i = 0; i < objectCount; i++) {
+        const auto& transform = scene.transform(i);
         GPUObject gpuObject;
 
-        gpuObject.model = object.transform.matrix();
+        gpuObject.model = transform.matrix();
         gpuObject.normalMatrix = glm::transpose(glm::inverse(gpuObject.model));
-        gpuObject.materialIndex = object.material;
+        gpuObject.materialIndex = materials[i];
         gpuObject.color = glm::vec4(1.0f);
         out[i] = gpuObject;
     }

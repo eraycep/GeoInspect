@@ -21,7 +21,7 @@ ShadowMap::~ShadowMap()
     cleanup();
 }
 
-void ShadowMap::Render(VkCommandBuffer cb, VkDeviceAddress frameDataAddress, const Assets& assets, std::span<const RenderObject> objects)
+void ShadowMap::Render(VkCommandBuffer cb, VkDeviceAddress frameDataAddress, const Assets& assets, std::span<const MeshHandle> meshes)
 {
     VkImageMemoryBarrier2 depthBarrier{
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
@@ -63,8 +63,8 @@ void ShadowMap::Render(VkCommandBuffer cb, VkDeviceAddress frameDataAddress, con
     const VkDeviceSize vOffset{ 0 };
     vkCmdPushConstants(cb, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(VkDeviceAddress), &frameDataAddress);
     VkBuffer boundBuffer{VK_NULL_HANDLE};
-    for (std::uint32_t i = 0; i < objects.size(); ++i) {
-        const auto& mesh = assets.mesh(objects[i].mesh);
+    for (std::uint32_t i = 0; i < meshes.size(); ++i) {
+        const auto& mesh = assets.mesh(meshes[i]);
         if (mesh.buffer != boundBuffer) {
             vkCmdBindVertexBuffers(cb, 0, 1, &mesh.buffer, &vOffset);
             vkCmdBindIndexBuffer(cb, mesh.buffer, mesh.indexOffset, mesh.indexType);

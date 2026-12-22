@@ -20,7 +20,7 @@ public:
     ShadowMap(const ShadowMap&) = delete;
     ShadowMap& operator=(const ShadowMap&) = delete;
 
-    void Render(VkCommandBuffer cb, VkDeviceAddress frameDataAddress, const Assets& assets, std::span<const RenderObject> objects);
+    void Render(VkCommandBuffer cb, VkDeviceAddress frameDataAddress, const Assets& assets, std::span<const MeshHandle> meshes);
 
     VkDescriptorImageInfo descriptorInfo() const;
 

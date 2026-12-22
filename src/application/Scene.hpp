@@ -23,8 +23,11 @@ public:
     enum class DebugMode : std::uint32_t { Lit = 0, Normals = 1, ShadowVisibility = 2, ShadowDepth = 3 };
 
     explicit Scene(std::vector<RenderObject> objects);
-    std::span<const RenderObject> renderObjects() const { return renderObjects_; }
-    RenderObject& renderObject(std::size_t index) { return renderObjects_.at(index); }
+    std::size_t objectCount() const { return meshes_.size(); }
+    std::span<const MeshHandle> meshes() const { return meshes_; }
+    std::span<const MaterialHandle> materials() const { return materials_; }
+    const Transform& transform(std::size_t i) const { return transforms_.at(i); }
+    void setTransform(std::size_t i, const Transform& transform);
     DebugMode debugMode() const { return debugMode_; }
     void setDebugMode(DebugMode mode) { debugMode_ = mode; }
     SpotLight& light() { return lights_[0]; }
@@ -41,8 +44,13 @@ public:
     BoundingBox bounds(const Assets& assets) const;
 
 private:
+    std::vector<MeshHandle> meshes_;
+    std::vector<MaterialHandle> materials_;
+    std::vector<GeometryHandle> geometries_;
+    std::vector<std::uint8_t> selectable_;
+    std::vector<Transform> transforms_;
+
     OrbitCamera camera_;
-    std::vector<RenderObject> renderObjects_{};
     std::array<SpotLight, 1> lights_;
     std::uint32_t selectedObject_{1};
     DebugMode debugMode_{DebugMode::Lit};

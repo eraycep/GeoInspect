@@ -356,7 +356,7 @@ void Renderer::recordCommands(const Scene& scene)
     chk(vkBeginCommandBuffer(cb, &cbBI));
 
     // render shadow map
-    shadowMap_.Render(cb, frames_[frameIndex_].frameData.address, assets_, scene.renderObjects());
+    shadowMap_.Render(cb, frames_[frameIndex_].frameData.address, assets_, scene.meshes());
 
     std::array<VkImageMemoryBarrier2, 2> outputBarriers{
         VkImageMemoryBarrier2{
@@ -434,10 +434,10 @@ void Renderer::recordCommands(const Scene& scene)
     if (depthPreview) {
         vkCmdDraw(cb, 3, 1, 0, 0);
     } else {
-        const auto objects = scene.renderObjects();
         VkBuffer boundBuffer{VK_NULL_HANDLE};
-        for (std::uint32_t i = 0; i < objects.size(); ++i) {
-            const auto& mesh = assets_.mesh(objects[i].mesh);
+        const auto meshes = scene.meshes();
+        for (std::uint32_t i = 0; i < meshes.size(); ++i) {
+            const auto& mesh = assets_.mesh(meshes[i]);
             // Instances of one glTF mesh share a buffer; skip redundant rebinds.
             if (mesh.buffer != boundBuffer) {
                 const VkDeviceSize offset{0};
@@ -509,7 +509,7 @@ void Renderer::updateShaderData(const Scene& scene)
     auto& frame = frames_[frameIndex_];
 
     // Write straight into the mapped buffers: no per-frame staging vectors.
-    const std::size_t objectCount = scene.renderObjects().size();
+    const std::size_t objectCount = scene.objectCount();
     const VkDeviceSize objectBytes = sizeof(GPUObject) * objectCount;
     reserveMappedBuffer(frame.objects, objectBytes, storageBufferUsage);
     writeGPUObjects(scene, {static_cast<GPUObject*>(frame.objects.mapped), objectCount});
